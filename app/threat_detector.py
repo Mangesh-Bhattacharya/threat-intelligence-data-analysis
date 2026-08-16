@@ -94,7 +94,15 @@ class ThreatDetector:
             Dictionary with threat analysis results
         """
         threats_detected = []
-        
+
+        if traffic_data.empty or 'src_ip' not in traffic_data.columns:
+            return {
+                'total_analyzed': len(traffic_data),
+                'threats_found': 0,
+                'threats': threats_detected,
+                'analysis_time': datetime.now().isoformat()
+            }
+
         # Check for DDoS patterns
         ip_request_counts = traffic_data.groupby('src_ip').size()
         ddos_threshold = self.threat_signatures['ddos']['request_threshold']
