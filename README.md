@@ -120,11 +120,19 @@ docker run -p 8501:8501 threat-intel-platform
 
 ## 📊 Performance Metrics
 
-- **Detection Accuracy**: 95%+ threat detection rate
-- **False Positive Rate**: <2%
-- **Processing Speed**: 10,000+ events/second
-- **Response Time**: <100ms API latency
-- **Uptime**: 99.9% availability
+Not benchmarked. No detection-accuracy, throughput, latency, or uptime
+measurement exists for this codebase yet, so none is claimed here.
+
+## ⚠️ Limitations
+
+- The IOC lists and signatures in `app/threat_detector.py` are small,
+  hard-coded demonstration values, not a live threat-intelligence feed.
+- Detection is signature/IOC/heuristic matching; it does not replace a
+  SIEM, EDR, or a maintained indicator feed in production.
+- Indicator matching normalizes case, whitespace, trailing dots, and
+  subdomains so formatting alone cannot bypass a known-bad hash, domain,
+  or IP; a hash that is not well-formed SHA-256 reports `Unknown`,
+  never `Clean`.
 
 ## 🎓 Experience & Expertise
 

@@ -97,7 +97,8 @@ class TestThreatDetector:
     
     def test_detect_malware_negative(self, detector):
         """Test malware detection with clean hash"""
-        clean_hash = 'abc123def456789'
+        # A well-formed SHA-256 that is not a known indicator.
+        clean_hash = 'a' * 64
         
         result = detector.detect_malware(clean_hash, 'clean.txt')
         
@@ -206,8 +207,87 @@ class TestThreatDetectorEdgeCases:
     def test_invalid_hash_format(self, detector):
         """Test handling of invalid hash format"""
         result = detector.detect_malware("invalid", "test.exe")
-        
+
         assert result['is_malicious'] == False
+        # An unparseable hash must not be reported as Clean.
+        assert result['valid_hash'] == False
+        assert result['severity'] == 'Unknown'
+
+
+class TestIocNormalizationGuardrails:
+    """Regression tests: formatting must not bypass IOC matching."""
+
+    @pytest.fixture
+    def detector(self):
+        return ThreatDetector()
+
+    KNOWN = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+
+    def test_uppercase_and_whitespace_hash_still_detected(self, detector):
+        result = detector.detect_malware('  ' + self.KNOWN.upper() + ' ')
+        assert result['is_malicious'] == True
+        assert result['severity'] == 'Critical'
+
+    def test_signature_match_is_malicious_even_without_ioc_entry(self, detector):
+        # trickbot is in the signature table but not the IOC hash list.
+        trickbot = '2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae'
+        result = detector.detect_malware(trickbot)
+        assert result['malware_family'] == 'trickbot'
+        assert result['is_malicious'] == True
+        assert result['severity'] == 'Critical'
+
+    def test_subdomain_of_malicious_domain_flagged(self, detector):
+        result = detector.analyze_phishing_email(
+            'hello', 'x@mail.malicious-site.com')
+        assert result['phishing_score'] >= 50
+
+    def test_sender_domain_case_and_trailing_dot_flagged(self, detector):
+        result = detector.analyze_phishing_email(
+            'hello', 'x@MALICIOUS-SITE.COM.')
+        assert result['phishing_score'] >= 50
+
+    def test_lookalike_domain_not_flagged_as_ioc(self, detector):
+        result = detector.analyze_phishing_email(
+            'hello', 'x@notmalicious-site.com')
+        assert result['phishing_score'] == 0
+
+    def test_phishing_pattern_across_newline(self, detector):
+        result = detector.analyze_phishing_email(
+            'urgent\naccount suspended', 'x@example.com')
+        assert result['phishing_score'] >= 30
+
+    def test_phishing_confidence_never_exceeds_one(self, detector):
+        content = (
+            'urgent account suspended verify identity immediately '
+            'click here claim prize ' + 'https://a.example ' * 6
+        )
+        result = detector.analyze_phishing_email(
+            content, 'x@malicious-site.com')
+        assert result['phishing_score'] == 100
+        assert result['confidence'] == 1.0
+
+    def test_malicious_destination_ip_detected(self, detector):
+        data = pd.DataFrame({'src_ip': ['1.1.1.1'], 'dst_ip': ['10.0.0.99']})
+        result = detector.analyze_network_traffic(data)
+        assert result['threats_found'] == 1
+        assert result['threats'][0]['direction'] == 'destination'
+
+    def test_dst_only_frame_does_not_crash(self, detector):
+        data = pd.DataFrame({'dst_ip': ['10.0.0.99']})
+        result = detector.analyze_network_traffic(data)
+        assert result['threats_found'] == 1
+
+    def test_repeated_malicious_ip_aggregated_not_duplicated(self, detector):
+        data = pd.DataFrame({'src_ip': ['10.0.0.99'] * 3})
+        result = detector.analyze_network_traffic(data)
+        assert result['threats_found'] == 1
+        assert result['threats'][0]['count'] == 3
+
+    def test_invalid_login_time_does_not_crash_or_mutate(self, detector):
+        data = pd.DataFrame({'login_time': ['not-a-date', '2024-01-01 02:00']})
+        result = detector.detect_anomalous_behavior(data)
+        assert result['anomalies_detected'] == 1
+        assert 'hour' not in data.columns
 
 
 if __name__ == '__main__':
