@@ -130,7 +130,7 @@ class TestThreatDetector:
     def test_detect_anomalous_behavior(self, detector):
         """Test anomalous behavior detection"""
         user_activity = pd.DataFrame({
-            'login_time': pd.date_range(start='2024-01-01 02:00', periods=150, freq='1H'),
+            'login_time': pd.date_range(start='2024-01-01 02:00', periods=150, freq='1h'),
             'resource_accessed': ['file.txt'] * 150,
             'user_id': ['user123'] * 150
         })
