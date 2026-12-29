@@ -7,15 +7,23 @@
 
 ## 🎯 Overview
 
-Advanced AI-powered Threat Intelligence platform for real-time security monitoring, anomaly detection, and comprehensive threat analysis. Built with enterprise-grade security practices and scalable architecture.
+A Streamlit-based threat intelligence dashboard: a signature/IOC/rule-driven threat
+detection engine (`app/threat_detector.py`) feeding an interactive analysis UI
+(`app/dashboard.py`), plus ML-based classification (`app/ml_models.py`).
+
+> **Note on scope:** the Cloud Security Integration and SIEM/NLP items originally listed
+> here (AWS/Azure/GCP monitoring, Splunk/ELK/QRadar compatibility, NLP-based report
+> analysis) are not implemented in this codebase — `requirements.txt` lists the relevant
+> SDKs, but there's no boto3/Azure/GCP/Elasticsearch/NLP code in `app/`. Removed those
+> claims below rather than leave them unbacked; they're reasonable directions for future
+> work, not current features.
 
 ## ✨ Key Features
 
 ### 🔍 Threat Detection & Analysis
-- **Real-time Threat Monitoring**: Live detection of security threats across multiple data sources
+- **Signature/IOC-based Detection**: Threat signature and indicator-of-compromise matching
 - **AI-Powered Anomaly Detection**: Machine learning models for identifying unusual patterns
-- **Behavioral Analysis**: Advanced user and network behavior analytics (UEBA/NBA)
-- **Threat Intelligence Feeds**: Integration with OSINT and commercial threat feeds
+- **Automated Classification**: ML-based threat categorization
 
 ### 📊 Interactive Dashboard
 - **Streamlit-based UI**: Real-time interactive visualizations
@@ -24,16 +32,8 @@ Advanced AI-powered Threat Intelligence platform for real-time security monitori
 - **Custom Alerts**: Configurable alerting system
 
 ### 🤖 AI & Machine Learning
-- **Predictive Analytics**: Forecast potential security incidents
 - **Pattern Recognition**: Identify attack patterns and TTPs
-- **Natural Language Processing**: Analyze threat reports and IOCs
 - **Automated Classification**: ML-based threat categorization
-
-### ☁️ Cloud Security Integration
-- **Multi-cloud Support**: AWS, Azure, GCP security monitoring
-- **SIEM Integration**: Compatible with Splunk, ELK, QRadar
-- **API-First Design**: RESTful APIs for seamless integration
-- **Containerized Deployment**: Docker & Kubernetes ready
 
 ## 🏗️ Architecture
 
@@ -120,11 +120,19 @@ docker run -p 8501:8501 threat-intel-platform
 
 ## 📊 Performance Metrics
 
-- **Detection Accuracy**: 95%+ threat detection rate
-- **False Positive Rate**: <2%
-- **Processing Speed**: 10,000+ events/second
-- **Response Time**: <100ms API latency
-- **Uptime**: 99.9% availability
+Not benchmarked. No detection-accuracy, throughput, latency, or uptime
+measurement exists for this codebase yet, so none is claimed here.
+
+## ⚠️ Limitations
+
+- The IOC lists and signatures in `app/threat_detector.py` are small,
+  hard-coded demonstration values, not a live threat-intelligence feed.
+- Detection is signature/IOC/heuristic matching; it does not replace a
+  SIEM, EDR, or a maintained indicator feed in production.
+- Indicator matching normalizes case, whitespace, trailing dots, and
+  subdomains so formatting alone cannot bypass a known-bad hash, domain,
+  or IP; a hash that is not well-formed SHA-256 reports `Unknown`,
+  never `Clean`.
 
 ## 🎓 Experience & Expertise
 

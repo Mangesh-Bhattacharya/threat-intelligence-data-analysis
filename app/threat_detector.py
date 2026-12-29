@@ -94,29 +94,54 @@ class ThreatDetector:
             Dictionary with threat analysis results
         """
         threats_detected = []
-        
+
+        if traffic_data.empty or not (
+            {'src_ip', 'dst_ip'} & set(traffic_data.columns)
+        ):
+            return {
+                'total_analyzed': len(traffic_data),
+                'threats_found': 0,
+                'threats': threats_detected,
+                'analysis_time': datetime.now().isoformat()
+            }
+
         # Check for DDoS patterns
-        ip_request_counts = traffic_data.groupby('src_ip').size()
-        ddos_threshold = self.threat_signatures['ddos']['request_threshold']
-        
-        for ip, count in ip_request_counts.items():
-            if count > ddos_threshold:
-                threats_detected.append({
-                    'type': 'DDoS',
-                    'severity': 'High',
-                    'source': ip,
-                    'details': f'Excessive requests: {count} in time window',
-                    'confidence': 0.85
-                })
-        
-        # Check against IOC database
-        for idx, row in traffic_data.iterrows():
-            if row['src_ip'] in self.ioc_database['malicious_ips']:
+        if 'src_ip' in traffic_data.columns:
+            ip_request_counts = traffic_data.groupby('src_ip').size()
+            ddos_threshold = self.threat_signatures['ddos']['request_threshold']
+
+            for ip, count in ip_request_counts.items():
+                if count > ddos_threshold:
+                    threats_detected.append({
+                        'type': 'DDoS',
+                        'severity': 'High',
+                        'source': ip,
+                        'details': f'Excessive requests: {count} in time window',
+                        'confidence': 0.85
+                    })
+
+        # Check both directions against the IOC database. A known-bad
+        # destination (for example C2) matters as much as a known-bad
+        # source, and repeated rows for one indicator are aggregated
+        # into a single threat with a count instead of duplicate alerts.
+        malicious_ips = {
+            str(ip).strip() for ip in self.ioc_database['malicious_ips']
+        }
+        for column, direction in (('src_ip', 'source'), ('dst_ip', 'destination')):
+            if column not in traffic_data.columns:
+                continue
+            normalized = traffic_data[column].astype(str).str.strip()
+            for ip, count in normalized[normalized.isin(malicious_ips)].value_counts().items():
                 threats_detected.append({
                     'type': 'Malicious IP',
                     'severity': 'Critical',
-                    'source': row['src_ip'],
-                    'details': 'Known malicious IP in IOC database',
+                    'source': ip,
+                    'direction': direction,
+                    'count': int(count),
+                    'details': (
+                        f'Known malicious {direction} IP in IOC database '
+                        f'({count} flow(s))'
+                    ),
                     'confidence': 0.95
                 })
         
@@ -138,21 +163,45 @@ class ThreatDetector:
         Returns:
             Detection results
         """
-        is_malicious = file_hash in self.ioc_database['malicious_hashes']
-        
-        # Check against known malware signatures
+        # Hashes arrive from many tools in upper case or with stray
+        # whitespace; matching the raw string let the same known-bad
+        # hash report as Clean. Normalize before any comparison.
+        normalized_hash = str(file_hash).strip().lower() if file_hash else ''
+        valid_hash = bool(re.fullmatch(r'[0-9a-f]{64}', normalized_hash))
+
+        # Check against known malware signatures. A signature match is
+        # malicious by definition, even if that hash is missing from
+        # the separate IOC list (previously one family matched its
+        # signature yet still reported Clean).
         malware_family = None
         for family, hash_val in self.threat_signatures['malware'].items():
-            if file_hash == hash_val:
+            if normalized_hash == str(hash_val).strip().lower():
                 malware_family = family
                 break
-        
+
+        is_malicious = valid_hash and (
+            malware_family is not None
+            or normalized_hash in {
+                str(h).strip().lower()
+                for h in self.ioc_database['malicious_hashes']
+            }
+        )
+
+        if is_malicious:
+            severity = 'Critical'
+        elif valid_hash:
+            severity = 'Clean'
+        else:
+            # Never call an unparseable hash Clean: the check did not run.
+            severity = 'Unknown'
+
         return {
             'is_malicious': is_malicious,
             'malware_family': malware_family,
-            'file_hash': file_hash,
+            'file_hash': normalized_hash,
+            'valid_hash': valid_hash,
             'file_name': file_name,
-            'severity': 'Critical' if is_malicious else 'Clean',
+            'severity': severity,
             'confidence': 0.98 if is_malicious else 0.0,
             'scan_time': datetime.now().isoformat()
         }
@@ -170,19 +219,27 @@ class ThreatDetector:
         """
         phishing_score = 0
         indicators = []
-        
-        # Check against phishing patterns
+        email_content = email_content or ''
+        sender = sender or ''
+
+        # Check against phishing patterns. DOTALL matters: without it
+        # a newline between the trigger words ("urgent\naccount
+        # suspended") silently defeated every pattern.
         for pattern in self.threat_signatures['phishing']['patterns']:
-            if re.search(pattern, email_content, re.IGNORECASE):
+            if re.search(pattern, email_content, re.IGNORECASE | re.DOTALL):
                 phishing_score += 30
                 indicators.append(f'Suspicious pattern: {pattern}')
-        
-        # Check sender domain
+
+        # Check sender domain, normalized: case, a trailing root dot,
+        # or a subdomain of a known-bad domain must not bypass the IOC.
         if '@' in sender:
-            domain = sender.split('@')[1]
-            if domain in self.ioc_database['malicious_domains']:
-                phishing_score += 50
-                indicators.append(f'Known malicious domain: {domain}')
+            domain = sender.rsplit('@', 1)[1].strip().strip('>').lower().rstrip('.')
+            for malicious in self.ioc_database['malicious_domains']:
+                malicious = str(malicious).strip().lower().rstrip('.')
+                if domain == malicious or domain.endswith('.' + malicious):
+                    phishing_score += 50
+                    indicators.append(f'Known malicious domain: {domain}')
+                    break
         
         # Check for suspicious links
         url_pattern = r'http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\\(\\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+'
@@ -200,7 +257,7 @@ class ThreatDetector:
             'severity': 'High' if is_phishing else 'Low',
             'indicators': indicators,
             'sender': sender,
-            'confidence': phishing_score / 100,
+            'confidence': min(phishing_score, 100) / 100,
             'analysis_time': datetime.now().isoformat()
         }
     
@@ -216,15 +273,17 @@ class ThreatDetector:
         """
         anomalies = []
         
-        # Analyze login times
-        if 'login_time' in user_activity.columns:
-            user_activity['hour'] = pd.to_datetime(user_activity['login_time']).dt.hour
-            
+        # Analyze login times without mutating the caller's frame and
+        # without crashing on unparseable timestamps (coerced to NaT
+        # and excluded from the hour check).
+        if 'login_time' in user_activity.columns and len(user_activity):
+            hours = pd.to_datetime(
+                user_activity['login_time'], errors='coerce'
+            ).dt.hour
+
             # Flag logins outside business hours (9 AM - 6 PM)
-            off_hours = user_activity[
-                (user_activity['hour'] < 9) | (user_activity['hour'] > 18)
-            ]
-            
+            off_hours = hours[(hours < 9) | (hours > 18)]
+
             if len(off_hours) > 0:
                 anomalies.append({
                     'type': 'Off-hours Access',
@@ -232,13 +291,13 @@ class ThreatDetector:
                     'count': len(off_hours),
                     'details': 'User activity detected outside business hours'
                 })
-        
+
         # Analyze access patterns
-        if 'resource_accessed' in user_activity.columns:
+        if 'resource_accessed' in user_activity.columns and len(user_activity):
             resource_counts = user_activity['resource_accessed'].value_counts()
-            
+
             # Flag excessive access to single resource
-            if resource_counts.max() > 100:
+            if len(resource_counts) and resource_counts.max() > 100:
                 anomalies.append({
                     'type': 'Excessive Resource Access',
                     'severity': 'High',
